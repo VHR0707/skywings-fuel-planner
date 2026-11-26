@@ -7,16 +7,17 @@ Outil desktop (et CLI) qui calcule **le carburant à embarquer** pour un vol, à
 - **IHM graphique** en Python + tkinter (aucune dépendance externe, Python 3.10+ suffit)
 - Aux **couleurs de SkyWings** (`#004080` / `#1a3552` / `#478ED4`) avec le **logo** (`assets/logo.png`)
 - **Source de données** : l'endpoint read-only `api/api_fuel_stats.php` du site
-  (`https://www.skywings.ovh` par défaut), qui agrège `CARNET_DE_VOL_GENERAL`
-  (conso en **L/NM** et **L/h**, trim IQR des outliers, repli sur la conso globale)
+  (`https://skywings.ovh` par défaut, comme SimAddon), qui agrège `CARNET_DE_VOL_GENERAL`
+  (conso en **kg/NM** et **kg/h**, l'unité du site, trim IQR des outliers, repli sur la conso globale)
 - Mode **hors-ligne** : `--csv` (export brut de vols) ou `--demo` (échantillon embarqué)
 
 ## Formule
 
 ```
-carburant trajet  = distance saisie (NM) × conso moyenne du fleet_type (L/NM)
-réserve           = 30 min de vol × conso horaire du fleet_type (L/h)   (configurable)
-TOTAL à embarquer = trajet + réserve        (aussi affiché arrondi au litre supérieur)
+carburant trajet  = distance saisie (NM) × conso moyenne du fleet_type (kg/NM)
+réserve           = 30 min de vol × conso horaire du fleet_type (kg/h)   (configurable)
+TOTAL à embarquer = trajet + réserve        (aussi affiché arrondi à l'unité supérieure)
+litres, gallons   = kg ÷ densité (0,80 Jet A1 pour Liner/Jet/Helico, 0,72 Avgas sinon ; modifiable)
 ```
 
 > **Mode d'emploi complet** (lancement, publication Git sous **VHR0707**, build de l'exe,
@@ -42,16 +43,16 @@ python -m fuelplanner --base-url http://localhost
 python -m fuelplanner --cli --demo --list                          # liste les fleet_types et leurs consos
 python -m fuelplanner --cli --fleet "Cessna 172 SP" --nm 120       # calcul (site réel)
 python -m fuelplanner --cli --fleet "C172" --nm 150 --unit gal_us  # en gallons US
-python -m fuelplanner --cli --fleet "A-320neo" --nm 800 --unit kg --density 0.8   # en kg (Jet A1)
+python -m fuelplanner --cli --fleet "A-320neo" --nm 800 --unit L --density 0.8    # en litres (Jet A1)
 python -m fuelplanner --cli --demo --fleet "Cessna 172 SP" --nm 120 --json
 python -m fuelplanner --cli --demo --fleet "Cessna 172 SP" --nm 120 --reserve-min 45
 ```
 
 Dans l'IHM : choisir le **fleet type** dans la liste déroulante, saisir la **distance en NM**
-(`120` ou `120,5`), ajuster la **réserve en minutes**, choisir l'**unité** (L / kg / gal US /
-gal imp — la densité kg/L n'apparaît qu'en kg, défaut 0,72 = Avgas 100LL), cliquer sur
-**Calculer le carburant**. Le résultat s'affiche dans l'unité choisie, avec les litres entre
-parenthèses.
+(`120` ou `120,5`), ajuster la **réserve en minutes**, choisir l'**unité** (kg par défaut, L, gal US,
+gal imp : celle de l'avion dans le simulateur). La densité kg/L n'apparaît que hors kg ; elle
+se règle sur la catégorie du fleet type et reste modifiable. Cliquer sur **Calculer le
+carburant** : le résultat s'affiche dans l'unité choisie, avec les kg entre parenthèses.
 
 ## Tests
 
@@ -69,15 +70,15 @@ serveur web local** (serveur réel sur port éphémère, source démo). Aucun ac
 
 ```json
 {
-  "generated_at": "...", "units": {"fuel": "L", "distance": "NM"}, "prix_litre": 0.88,
+  "generated_at": "...", "units": {"fuel": "kg", "distance": "NM"}, "prix_litre": 0.88,
   "fleet_types": [{"id": 1, "label": "Cessna 172 SP", "type": "Monomoteur", "nb_appareils": 4,
-                   "nb_vols": 812, "total_nm": 96540.2, "total_fuel_l": 18450.8, "total_hours": 620.5,
-                   "conso_l_per_nm": 0.1911, "conso_l_per_h": 29.75}],
-  "global": {"nb_vols": 1458, "conso_l_per_nm": 2.7867, "conso_l_per_h": 653.52, "...": "..."}
+                   "nb_vols": 812, "total_nm": 96540.2, "total_fuel_kg": 18450.8, "total_hours": 620.5,
+                   "conso_kg_per_nm": 0.1911, "conso_kg_per_h": 29.75}],
+  "global": {"nb_vols": 1458, "conso_kg_per_nm": 2.7867, "conso_kg_per_h": 653.52, "...": "..."}
 }
 ```
 
-`conso_l_per_nm` / `conso_l_per_h` sont `null` si le fleet_type n'a aucun vol en base
+`conso_kg_per_nm` / `conso_kg_per_h` sont `null` si le fleet_type n'a aucun vol en base
 (l'IHM/CLI bascule alors sur `global`).
 
 ## Note pour le futur plugin SimAddon
@@ -95,7 +96,7 @@ skywings-fuel-planner/
 │   ├── __main__.py      # python -m fuelplanner (IHM) / --cli (CLI) / --web (web local)
 │   ├── calc.py          # calculs purs : haversine, agrégation, fuel_needed
 │   ├── sources.py       # HttpSource (API), CsvSource (hors-ligne), SampleSource (démo)
-│   ├── units.py         # conversions L / kg / gal US / gal imp (densité 0,72 kg/L par défaut)
+│   ├── units.py         # conversions kg → L / gal US / gal imp (densité selon la catégorie)
 │   ├── cli.py           # interface ligne de commande
 │   ├── gui.py           # IHM tkinter aux couleurs SkyWings
 │   ├── web.py           # serveur web local (http.server, proxy /api/fuel_stats, /api/compute)

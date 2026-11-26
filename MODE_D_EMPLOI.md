@@ -3,22 +3,24 @@
 ## 1. La formule (pour être sûr)
 
 ```
-carburant trajet  = distance saisie (NM) × conso moyenne du fleet_type (L/NM)
-réserve           = 30 min de vol × conso horaire du fleet_type (L/h)
-TOTAL À EMBARQUER = trajet + réserve        (affiché aussi arrondi au litre supérieur)
+carburant trajet  = distance saisie (NM) × conso moyenne du fleet_type (kg/NM)
+réserve           = 30 min de vol × conso horaire du fleet_type (kg/h)
+TOTAL À EMBARQUER = trajet + réserve        (affiché aussi arrondi à l'unité supérieure)
 ```
 
 La conso moyenne est calculée **en direct sur le site SkyWings** à partir de
-`CARNET_DE_VOL_GENERAL` (vols non annulés, conso = `fuel_depart - fuel_arrivee` en litres,
+`CARNET_DE_VOL_GENERAL` (vols non annulés, conso = `fuel_depart - fuel_arrivee` en kg,
 distance orthodromique en NM entre aéroports, trim IQR des outliers) :
-`GET https://www.skywings.ovh/api/api_fuel_stats.php`.
+`GET https://skywings.ovh/api/api_fuel_stats.php`.
 Si un fleet_type n'a aucun vol en base, l'outil bascule sur la conso **globale** (indiqué).
 
 ## 2. Lancer l'outil
 
 ### Unités d'affichage
-Litres (défaut), **kg** (densité réglable, défaut 0,72 kg/L = Avgas 100LL ; 0,80 pour du Jet A1),
-**gallons US**, **gallons impériaux**. Choix dans une combobox (IHM et web) ou `--unit` (CLI).
+**kg** (défaut, unité du site), **litres**, **gallons US**, **gallons impériaux** : les avions des
+simulateurs imposent souvent leur unité. Litres et gallons = kg ÷ densité ; la densité se règle
+seule sur la catégorie du fleet type (0,80 kg/L Jet A1 pour Liner/Jet/Helico, 0,72 Avgas sinon)
+et reste modifiable (`--density` en CLI). Le coût estimé utilise les litres et le prix au litre du site. Choix dans une combobox (IHM et web) ou `--unit` (CLI).
 
 ### Avec l'exécutable (recommandé pour les pilotes)
 `dist\SkyWingsFuelPlanner.exe` — double-clic → IHM graphique **sans fenêtre DOS**
@@ -44,7 +46,7 @@ web.bat --demo                              # hors-ligne (données fictives)
 ```
 Le serveur tourne **sur ton poste uniquement** (127.0.0.1) : la page appelle des routes
 locales (`/api/fuel_stats`, `/api/compute`) et c'est le serveur Python qui fait proxy vers
-`https://www.skywings.ovh/api/api_fuel_stats.php`. Aucune donnée n'est envoyée ailleurs.
+`https://skywings.ovh/api/api_fuel_stats.php`. Aucune donnée n'est envoyée ailleurs.
 Astuce : `--demo` ou `--csv` pour tester sans accès au site.
 
 ### Depuis les sources (développeur)
@@ -56,9 +58,9 @@ python -m fuelplanner --web                             # web local
 python -m fuelplanner --demo                            # IHM hors-ligne (données fictives)
 python -m fuelplanner --cli --list                      # liste les fleet_types (site réel)
 python -m fuelplanner --cli --fleet "C172" --nm 150    # calcul
-python -m fuelplanner --cli --fleet "C172" --nm 150 --unit kg --density 0.8
+python -m fuelplanner --cli --fleet "C172" --nm 150 --unit L --density 0.8
 python -m fuelplanner --cli --fleet "C172" --nm 150 --json
-python -m unittest discover -s tests -v                 # tests (55)
+python -m unittest discover -s tests -v                 # tests (80)
 ```
 
 ## 3. Publier sur Git sous VHR0707 (pas Skall34)

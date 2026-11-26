@@ -9,11 +9,11 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
-from .calc import fuel_needed
-from .cli import find_fleet
+from .calc import fuel_needed, select_conso
+from .cli import format_result
 from .sources import DEFAULT_BASE_URL, SourceError, make_source
 from .units import (DEFAULT_DENSITY_KG_PER_L, DEFAULT_UNIT, UNITS, convert_result,
-                    unit_suffix)
+                    estimated_cost)
 
 # Palette SkyWings (simweb/css) + logo de la compagnie
 COLOR_BG = "#f7fbff"
@@ -88,6 +88,7 @@ class FuelPlannerApp:
         self.fleet_combo = ttk.Combobox(form, textvariable=self.fleet_var, state="readonly",
                                         width=38, font=("Helvetica", 10))
         self.fleet_combo.grid(row=0, column=1, sticky="ew", pady=4, padx=(8, 0))
+        self.fleet_combo.bind("<<ComboboxSelected>>", self._on_fleet_changed)
 
         tk.Label(form, text="Distance (NM) :", bg=COLOR_BG, fg=COLOR_DARK,
                  font=("Helvetica", 10)).grid(row=1, column=0, sticky="w", pady=4)
@@ -196,6 +197,7 @@ class FuelPlannerApp:
         self.fleet_combo.configure(values=labels)
         if labels:
             self.fleet_combo.current(0)
+            self._on_fleet_changed()
         gen = stats.get("generated_at") or "n/a"
         src = self.source_kwargs.get("csv_path") or ("démo" if self.source_kwargs.get("demo")
                                                       else self.source_kwargs.get("base_url", DEFAULT_BASE_URL))
@@ -205,10 +207,15 @@ class FuelPlannerApp:
         """Code unité ('L', 'kg', ...) à partir du label affiché dans la combobox."""
         return self._unit_code_by_label.get(self.unit_var.get(), DEFAULT_UNIT)
 
+    def _on_fleet_changed(self, _event=None) -> None:
+        """Densité par défaut de la catégorie (Jet A1 ou Avgas) ; reste modifiable."""
+        ft = getattr(self, "_fleet_by_label", {}).get(self.fleet_var.get())
+        if ft and ft.get("density_default"):
+            self.density_var.set(str(ft["density_default"]))
+
     def _on_unit_changed(self, _event=None) -> None:
-        """La densité ne sert que pour l'affichage en kg."""
-        is_kg = self._unit_code() == "kg"
-        if is_kg:
+        """La densité ne sert qu'aux litres et gallons (le calcul est en kg)."""
+        if self._unit_code() != "kg":
             self.density_label.grid(row=4, column=0, sticky="w", pady=4)
             self.density_entry.grid(row=4, column=1, sticky="w", pady=4, padx=(8, 0))
         else:
@@ -232,23 +239,22 @@ class FuelPlannerApp:
             self._set_status("Distance invalide : saisis un nombre de NM (ex. 120 ou 120,5).")
             return
         try:
-            reserve_min = float(self.reserve_var.get())
+            reserve_min = float(self.reserve_var.get().replace(",", "."))
         except ValueError:
-            reserve_min = DEFAULT_RESERVE_MIN
+            self._set_status("Réserve invalide : saisis un nombre de minutes.")
+            return
         try:
             density = float(self.density_var.get().replace(",", "."))
         except ValueError:
-            density = DEFAULT_DENSITY_KG_PER_L
+            density = ft.get("density_default") or DEFAULT_DENSITY_KG_PER_L
         unit = self._unit_code()
 
-        conso_nm, conso_h, used_global = ft["conso_l_per_nm"], ft["conso_l_per_h"], False
-        if conso_nm is None or conso_nm <= 0:
-            g = self.stats["global"]
-            if not g.get("conso_l_per_nm"):
-                self._write_result([("Pas de données de consommation pour ce fleet_type\n"
-                                     "et aucune conso globale disponible.", "warn")])
-                return
-            conso_nm, conso_h, used_global = g["conso_l_per_nm"], g["conso_l_per_h"], True
+        conso = select_conso(self.stats, ft)
+        if conso is None:
+            self._write_result([("Pas de données de consommation pour ce fleet_type\n"
+                                 "et aucune conso globale disponible.", "warn")])
+            return
+        conso_nm, conso_h, used_global, nb_ref = conso
 
         try:
             res = fuel_needed(nm, conso_nm, conso_h, reserve_min=reserve_min)
@@ -257,33 +263,20 @@ class FuelPlannerApp:
             self._set_status(str(e))
             return
 
-        nb_vols = self.stats["global"]["nb_vols"] if used_global else ft["nb_vols"]
-        suf = unit_suffix(unit)
+        res["fleet_type"] = ft["label"]
+        res["nb_vols_reference"] = nb_ref
+        res["source_fallback_global"] = used_global
+        cout = estimated_cost(res, self.stats.get("prix_litre"))
+        if cout is not None:
+            res["prix_litre"] = self.stats["prix_litre"]
+            res["cout_estime"] = cout
+
         lines = []
         if used_global:
             lines.append(("Repli sur la conso globale (pas de vols pour ce fleet_type).\n", "warn"))
-        conso_line = f"Conso de référence : {res['conso_l_per_nm']:.4f} L/NM"
-        if res.get("conso_per_nm") and unit != "L":
-            conso_line += f"  ({res['conso_per_nm']:.4f} {suf}/NM)"
-        if res.get("conso_l_per_h"):
-            conso_line += f"  ({res['conso_l_per_h']:.2f} L/h"
-            if res.get("conso_per_h") and unit != "L":
-                conso_line += f" — {res['conso_per_h']:.2f} {suf}/h"
-            conso_line += ")"
-        lines += [
-            (f"Fleet type         : {ft['label']}  ({nb_vols} vols de référence)\n", None),
-            (f"Distance           : {res['distance_nm']:.1f} NM\n", None),
-            (conso_line + "\n", None),
-            (f"Carburant trajet   : {res['trip']:.2f} {suf}"
-             + (f"  ({res['trip_l']:.1f} L)" if unit != "L" else "") + "\n", None),
-            (f"Réserve {res['reserve_min']:.0f} min    : {res['reserve']:.2f} {suf}"
-             + (f"  ({res['reserve_l']:.1f} L)" if unit != "L" else "") + "\n", None),
-            (f"TOTAL À EMBARQUER  : {res['total']:.2f} {suf}  (arrondi haut : {res['total_ceil']} {suf})"
-             + (f"  = {res['total_l']:.1f} L" if unit != "L" else "") + "\n", "total"),
-        ]
-        if self.stats.get("prix_litre"):
-            lines.append((f"Coût estimé        : {res['total_l'] * self.stats['prix_litre']:.2f} € "
-                          f"({self.stats['prix_litre']} €/L)\n", "ok"))
+        for text in format_result(res, unit):
+            tag = "total" if text.startswith("TOTAL") else ("ok" if text.startswith("Coût") else None)
+            lines.append((text + "\n", tag))
         self._write_result(lines)
         self._set_status("Calcul effectué.")
 

@@ -9,7 +9,8 @@ Routes :
   GET /assets/logo.png  -> logo SkyWings
   GET /api/units        -> liste des unités d'affichage
   GET /api/fuel_stats   -> stats conso (proxy mis en cache 5 min)
-  GET /api/compute?fleet=<label>&nm=<float>&reserve_min=<float>&unit=<L|kg|gal_us|gal_imp>&density=<float>
+  GET /api/compute?fleet=<label>&nm=<float>&reserve_min=<float>&unit=<kg|L|gal_us|gal_imp>&density=<float>
+                        (density absente : défaut de la catégorie du fleet_type)
                         -> résultat du calcul en JSON
 """
 
@@ -25,11 +26,11 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .calc import fuel_needed
+from .calc import fuel_needed, select_conso
 from .cli import find_fleet
 from .sources import DEFAULT_BASE_URL, SourceError, make_source
-from .units import (DEFAULT_DENSITY_KG_PER_L, DEFAULT_UNIT, UNITS, convert_result,
-                    unit_suffix)
+from .units import (AVGAS_DENSITY_KG_PER_L, DEFAULT_UNIT, JETA1_DENSITY_KG_PER_L, UNITS,
+                    convert_result, estimated_cost, unit_suffix)
 
 STATIC_DIR = Path(__file__).resolve().parent / "web_static"
 LOGO_PATH = Path(__file__).resolve().parent.parent / "assets" / "logo.png"
@@ -105,7 +106,8 @@ def make_handler(state: _State):
                     "units": [{"code": c, "label": u["label"], "suffix": u["suffix"]}
                               for c, u in sorted(UNITS.items())],
                     "default_unit": DEFAULT_UNIT,
-                    "default_density_kg_per_l": DEFAULT_DENSITY_KG_PER_L,
+                    "densities_kg_per_l": {"avgas": AVGAS_DENSITY_KG_PER_L,
+                                           "jeta1": JETA1_DENSITY_KG_PER_L},
                 })
             elif path == "/api/fuel_stats":
                 try:
@@ -135,17 +137,22 @@ def make_handler(state: _State):
                 self._error(400, "Paramètre 'nm' invalide (nombre de NM attendu).")
                 return
             try:
-                reserve_min = float(_get("reserve_min", "30"))
+                reserve_min = float(str(_get("reserve_min", "30")).replace(",", "."))
             except ValueError:
-                reserve_min = 30.0
+                self._error(400, "Paramètre 'reserve_min' invalide (minutes attendues).")
+                return
             unit = _get("unit", DEFAULT_UNIT)
             if unit not in UNITS:
                 self._error(400, f"Unité inconnue : {unit!r} (attendu : {sorted(UNITS)})")
                 return
-            try:
-                density = float(str(_get("density", DEFAULT_DENSITY_KG_PER_L)).replace(",", "."))
-            except ValueError:
-                density = DEFAULT_DENSITY_KG_PER_L
+            density_txt = str(_get("density", "")).strip()
+            density = None
+            if density_txt:
+                try:
+                    density = float(density_txt.replace(",", "."))
+                except ValueError:
+                    self._error(400, "Paramètre 'density' invalide (kg/L attendu).")
+                    return
 
             try:
                 stats = state.fuel_stats()
@@ -158,13 +165,13 @@ def make_handler(state: _State):
                 self._error(404, f"fleet_type inconnu : {fleet!r}")
                 return
 
-            conso_nm, conso_h, used_global = ft["conso_l_per_nm"], ft["conso_l_per_h"], False
-            if conso_nm is None or conso_nm <= 0:
-                g = stats["global"]
-                if not g.get("conso_l_per_nm"):
-                    self._error(422, "Aucune conso disponible (ni fleet_type ni global).")
-                    return
-                conso_nm, conso_h, used_global = g["conso_l_per_nm"], g["conso_l_per_h"], True
+            conso = select_conso(stats, ft)
+            if conso is None:
+                self._error(422, "Aucune conso disponible (ni fleet_type ni global).")
+                return
+            conso_nm, conso_h, used_global, nb_ref = conso
+            if density is None:
+                density = ft["density_default"]
 
             try:
                 res = fuel_needed(nm, conso_nm, conso_h, reserve_min=reserve_min)
@@ -175,12 +182,13 @@ def make_handler(state: _State):
 
             res["fleet_type"] = ft["label"]
             res["fleet_type_id"] = ft["id"]
-            res["nb_vols_reference"] = stats["global"]["nb_vols"] if used_global else ft["nb_vols"]
+            res["nb_vols_reference"] = nb_ref
             res["source_fallback_global"] = used_global
             res["unit_suffix"] = unit_suffix(unit)
-            if stats.get("prix_litre"):
+            cout = estimated_cost(res, stats.get("prix_litre"))
+            if cout is not None:
                 res["prix_litre"] = stats["prix_litre"]
-                res["cout_estime"] = round(res["total_l"] * stats["prix_litre"], 2)
+                res["cout_estime"] = cout
             self._send_json(res)
 
     return Handler

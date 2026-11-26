@@ -14,13 +14,13 @@ from fuelplanner.sources import (CsvSource, HttpSource, SampleSource, SourceErro
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SAMPLE_JSON = REPO_ROOT / "data" / "sample_fuel_stats.json"
 
-CSV_OK = """fleet_type_id,label,type,fuel_l,dist_nm,duree_s
+CSV_OK = """fleet_type_id,label,type,fuel_kg,dist_nm,duree_s
 1,Cessna 172 SP,Monomoteur,30.0,150.0,3600
 1,Cessna 172 SP,Monomoteur,31.0,155.0,3660
 2,DC-3,Bimoteur,120.0,200.0,5400
 """
 
-CSV_BAD = """fleet_type_id,fuel_l
+CSV_BAD = """fleet_type_id,fuel_kg
 1,30.0
 """
 
@@ -44,12 +44,27 @@ class TestNormalizePayload(unittest.TestCase):
         self.assertIn("global", stats)
         self.assertTrue(stats["fleet_types"])
         for ft in stats["fleet_types"]:
-            for k in ("nb_vols", "total_fuel_l", "total_nm", "total_hours",
-                      "conso_l_per_nm", "conso_l_per_h"):
+            for k in ("nb_vols", "total_fuel_kg", "total_nm", "total_hours",
+                      "conso_kg_per_nm", "conso_kg_per_h"):
                 self.assertIn(k, ft)
         # le planeur de l'échantillon n'a aucune donnée -> conso null
         planeur = next(f for f in stats["fleet_types"] if f["label"] == "Planeur ASK21")
-        self.assertIsNone(planeur["conso_l_per_nm"])
+        self.assertIsNone(planeur["conso_kg_per_nm"])
+
+    def test_density_default_by_category(self):
+        stats = normalize_payload(json.loads(SAMPLE_JSON.read_text(encoding="utf-8")))
+        by = {f["label"]: f for f in stats["fleet_types"]}
+        self.assertEqual(by["A320neo"]["density_default"], 0.80)
+        self.assertEqual(by["Cessna 172 SP"]["density_default"], 0.72)
+
+    def test_old_api_in_liters_rejected(self):
+        """Ancienne API (units.fuel = L, champs *_l_*) : erreur claire, pas de calcul faux."""
+        old = {"units": {"fuel": "L", "distance": "NM"}, "fleet_types": [], "global": {}}
+        with self.assertRaises(SourceError) as ctx:
+            normalize_payload(old)
+        self.assertIn("api_fuel_stats.php", str(ctx.exception))
+        with self.assertRaises(SourceError):
+            normalize_payload({"fleet_types": [], "global": {}})  # unité absente
 
 
 class TestCsvSource(unittest.TestCase):
@@ -62,11 +77,11 @@ class TestCsvSource(unittest.TestCase):
         c172 = next(f for f in stats["fleet_types"] if f["id"] == 1)
         self.assertEqual(c172["label"], "Cessna 172 SP")
         self.assertEqual(c172["nb_vols"], 2)
-        self.assertAlmostEqual(c172["conso_l_per_nm"], (61.0 / 305.0), places=4)
-        self.assertAlmostEqual(c172["conso_l_per_h"], 61.0 / (7260.0 / 3600.0), places=2)
+        self.assertAlmostEqual(c172["conso_kg_per_nm"], (61.0 / 305.0), places=4)
+        self.assertAlmostEqual(c172["conso_kg_per_h"], 61.0 / (7260.0 / 3600.0), places=2)
         g = stats["global"]
         self.assertEqual(g["nb_vols"], 3)
-        self.assertAlmostEqual(g["conso_l_per_nm"], (181.0 / 505.0), places=4)
+        self.assertAlmostEqual(g["conso_kg_per_nm"], (181.0 / 505.0), places=4)
 
     def test_missing_file_raises(self):
         with self.assertRaises(SourceError):
@@ -85,10 +100,10 @@ class TestHttpSource(unittest.TestCase):
         payload = SAMPLE_JSON.read_bytes()
         with mock.patch.object(urllib.request, "urlopen",
                                return_value=_FakeResponse(payload)) as m:
-            stats = HttpSource("https://www.skywings.ovh").fetch()
+            stats = HttpSource().fetch()
         self.assertTrue(m.called)
         url = m.call_args[0][0].full_url
-        self.assertEqual(url, "https://www.skywings.ovh/api/api_fuel_stats.php")
+        self.assertEqual(url, "https://skywings.ovh/api/api_fuel_stats.php")  # comme SimAddon
         self.assertEqual(len(stats["fleet_types"]), 5)
         self.assertEqual(stats["prix_litre"], 0.88)
 
@@ -108,7 +123,8 @@ class TestSampleSource(unittest.TestCase):
     def test_loads_embedded_sample(self):
         stats = SampleSource().fetch()
         self.assertGreaterEqual(len(stats["fleet_types"]), 4)
-        self.assertIsNotNone(stats["global"]["conso_l_per_nm"])
+        self.assertIsNotNone(stats["global"]["conso_kg_per_nm"])
+        self.assertEqual(stats["units"]["fuel"], "kg")
 
 
 if __name__ == "__main__":

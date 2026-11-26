@@ -101,26 +101,34 @@
     <div id="result">—</div>
   </div>
 </main>
-<footer>SkyWings Fuel Planner — formule : trajet = NM × conso L/NM, réserve = 30 min × conso L/h — hébergé en local, aucune donnée envoyée.</footer>
+<footer>SkyWings Fuel Planner — formule : trajet = NM × conso kg/NM, réserve = minutes × conso kg/h ; litres et gallons via la densité — hébergé en local, aucune donnée envoyée.</footer>
 <script>
 const $ = (id) => document.getElementById(id);
 const status = (msg) => { $("status").textContent = msg; };
+let fleets = {};
+
+function showDensity() {
+  $("densityBox").style.display = $("unit").value === "kg" ? "none" : "block";
+}
+
+function setDefaultDensity() {
+  const ft = fleets[$("fleet").value];
+  if (ft && ft.density_default) $("density").value = ft.density_default;
+}
 
 async function loadUnits() {
   const r = await fetch("/api/units");
   const u = await r.json();
   const sel = $("unit");
-  sel.innerHTML = "";
+  sel.replaceChildren();
   for (const unit of u.units) {
     const o = document.createElement("option");
     o.value = unit.code; o.textContent = unit.label;
     if (unit.code === u.default_unit) o.selected = true;
     sel.appendChild(o);
   }
-  $("density").value = u.default_density_kg_per_l;
-  sel.addEventListener("change", () => {
-    $("densityBox").style.display = sel.value === "kg" ? "block" : "none";
-  });
+  sel.addEventListener("change", showDensity);
+  showDensity();
 }
 
 async function loadStats(refresh) {
@@ -129,16 +137,27 @@ async function loadStats(refresh) {
   const data = await r.json();
   if (data.error) { status("Erreur : " + data.error); return; }
   const sel = $("fleet");
-  sel.innerHTML = "";
+  sel.replaceChildren();
+  fleets = {};
   for (const ft of data.fleet_types) {
+    fleets[ft.label] = ft;
     const o = document.createElement("option");
     o.value = ft.label;
-    const conso = ft.conso_l_per_nm ? ft.conso_l_per_nm.toFixed(4) + " L/NM" : "pas de données";
+    const conso = ft.conso_kg_per_nm ? ft.conso_kg_per_nm.toFixed(4) + " kg/NM" : "pas de données";
     o.textContent = `${ft.label}${ft.type ? "  (" + ft.type + ")" : ""} — ${ft.nb_vols} vols, ${conso}`;
     sel.appendChild(o);
   }
+  setDefaultDensity();
   status(`Stats chargées : ${data.fleet_types.length} fleet types` +
          (data.generated_at ? ` (générées le ${data.generated_at})` : ""));
+}
+
+// Ajoute une ligne de texte au résultat (textContent : aucun HTML venu des données n'est interprété)
+function addLine(box, text, cls) {
+  const span = document.createElement("span");
+  if (cls) span.className = cls;
+  span.textContent = text + "\n";
+  box.appendChild(span);
 }
 
 async function compute() {
@@ -146,38 +165,42 @@ async function compute() {
   const nm = $("nm").value;
   if (!fleet) { status("Choisis un fleet type."); return; }
   if (!nm) { status("Saisis la distance en NM."); return; }
-  const q = new URLSearchParams({
-    fleet: fleet, nm: nm,
-    reserve_min: $("reserve").value || "30",
-    unit: $("unit").value,
-    density: $("density").value || "0.72",
-  });
+  const unit = $("unit").value;
+  const params = { fleet: fleet, nm: nm, reserve_min: $("reserve").value || "30", unit: unit };
+  if (unit !== "kg" && $("density").value) params.density = $("density").value;
   status("Calcul…");
-  const r = await fetch("/api/compute?" + q);
+  const r = await fetch("/api/compute?" + new URLSearchParams(params));
   const res = await r.json();
   if (res.error) { status("Erreur : " + res.error); return; }
   const suf = res.unit_suffix;
-  let html = "";
+  const other = res.unit !== "kg";
+  const box = $("result");
+  box.replaceChildren();
   if (res.source_fallback_global)
-    html += `<span class="warn">Repli sur la conso globale (pas de vols pour ce fleet_type).\n</span>`;
-  html += `Fleet type         : ${res.fleet_type}  (${res.nb_vols_reference} vols de référence)\n`;
-  html += `Distance           : ${res.distance_nm.toFixed(1)} NM\n`;
-  html += `Conso de référence : ${res.conso_l_per_nm.toFixed(4)} L/NM` +
-          (res.conso_per_h ? `  (${res.conso_l_per_h.toFixed(2)} L/h)` : "") + "\n";
-  html += `Carburant trajet   : ${res.trip.toFixed(2)} ${suf}` +
-          (res.unit !== "L" ? `  (${res.trip_l.toFixed(1)} L)` : "") + "\n";
-  html += `Réserve ${Math.round(res.reserve_min)} min    : ${res.reserve.toFixed(2)} ${suf}` +
-          (res.unit !== "L" ? `  (${res.reserve_l.toFixed(1)} L)` : "") + "\n";
-  html += `<span class="total">TOTAL À EMBARQUER  : ${res.total.toFixed(2)} ${suf}  (arrondi haut : ${res.total_ceil} ${suf})` +
-          (res.unit !== "L" ? `  = ${res.total_l.toFixed(1)} L` : "") + `</span>\n`;
+    addLine(box, "Repli sur la conso globale (pas de vols pour ce fleet_type).", "warn");
+  addLine(box, `Fleet type         : ${res.fleet_type}  (${res.nb_vols_reference} vols de référence)`);
+  addLine(box, `Distance           : ${res.distance_nm.toFixed(1)} NM`);
+  let conso = `Conso de référence : ${res.conso_kg_per_nm.toFixed(4)} kg/NM` +
+              (res.conso_kg_per_h ? `, ${res.conso_kg_per_h.toFixed(2)} kg/h` : "");
+  if (other && res.conso_per_nm)
+    conso += `  (${res.conso_per_nm.toFixed(4)} ${suf}/NM` +
+             (res.conso_per_h ? `, ${res.conso_per_h.toFixed(2)} ${suf}/h` : "") + ")";
+  addLine(box, conso);
+  if (other) addLine(box, `Densité            : ${res.density_kg_per_l} kg/L`);
+  addLine(box, `Carburant trajet   : ${res.trip.toFixed(2)} ${suf}` +
+               (other ? `  (${res.trip_kg.toFixed(1)} kg)` : ""));
+  addLine(box, `Réserve ${Math.round(res.reserve_min)} min    : ${res.reserve.toFixed(2)} ${suf}` +
+               (other ? `  (${res.reserve_kg.toFixed(1)} kg)` : ""));
+  addLine(box, `TOTAL À EMBARQUER  : ${res.total.toFixed(2)} ${suf}  (arrondi haut : ${res.total_ceil} ${suf})` +
+               (other ? `  = ${res.total_kg.toFixed(1)} kg` : ""), "total");
   if (res.cout_estime !== undefined)
-    html += `<span class="ok">Coût estimé        : ${res.cout_estime.toFixed(2)} € (${res.prix_litre} €/L)</span>`;
-  $("result").innerHTML = html;
+    addLine(box, `Coût estimé        : ${res.cout_estime.toFixed(2)} € (${res.total_l.toFixed(1)} L à ${res.prix_litre} €/L)`, "ok");
   status("Calcul effectué.");
 }
 
 $("calc").addEventListener("click", compute);
 $("refresh").addEventListener("click", () => loadStats(true));
+$("fleet").addEventListener("change", setDefaultDensity);
 $("nm").addEventListener("keydown", (e) => { if (e.key === "Enter") compute(); });
 loadUnits().then(() => loadStats(false));
 </script>

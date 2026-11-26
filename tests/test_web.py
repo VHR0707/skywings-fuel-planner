@@ -12,7 +12,7 @@ class TestWebServer(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.server = build_server("127.0.0.1", 0,
-                                  {"base_url": "https://www.skywings.ovh",
+                                  {"base_url": "https://skywings.ovh",
                                    "csv_path": None, "demo": True})
         cls.port = cls.server.server_address[1]
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
@@ -48,8 +48,8 @@ class TestWebServer(unittest.TestCase):
         self.assertEqual(status, 200)
         data = json.loads(body)
         self.assertEqual([u["code"] for u in data["units"]], ["L", "gal_imp", "gal_us", "kg"])
-        self.assertEqual(data["default_unit"], "L")
-        self.assertEqual(data["default_density_kg_per_l"], 0.72)
+        self.assertEqual(data["default_unit"], "kg")
+        self.assertEqual(data["densities_kg_per_l"], {"avgas": 0.72, "jeta1": 0.80})
 
     def test_fuel_stats_demo(self):
         status, body = self._get("/api/fuel_stats")
@@ -58,28 +58,47 @@ class TestWebServer(unittest.TestCase):
         self.assertIn("fleet_types", data)
         self.assertIn("global", data)
 
-    def test_compute_liters(self):
-        status, body = self._get("/api/compute?fleet=Cessna%20172%20SP&nm=100&unit=L")
+    def test_compute_kg_default(self):
+        status, body = self._get("/api/compute?fleet=Cessna%20172%20SP&nm=100")
         self.assertEqual(status, 200)
         res = json.loads(body)
-        self.assertEqual(res["unit"], "L")
-        self.assertEqual(res["unit_suffix"], "L")
-        self.assertAlmostEqual(res["total_l"], 34.0, places=1)
+        self.assertEqual(res["unit"], "kg")
+        self.assertEqual(res["unit_suffix"], "kg")
+        self.assertAlmostEqual(res["total_kg"], 34.0, places=1)
         self.assertEqual(res["total_ceil"], 34)
         self.assertFalse(res["source_fallback_global"])
+        self.assertAlmostEqual(res["cout_estime"], round(res["total_l"] * 0.88, 2))
+
+    def test_compute_liters_category_density(self):
+        status, body = self._get("/api/compute?fleet=Cessna%20172%20SP&nm=100&unit=L")
+        res = json.loads(body)
+        self.assertEqual(res["density_kg_per_l"], 0.72)  # Monomoteur : Avgas
+        self.assertAlmostEqual(res["total"], res["total_kg"] / 0.72, places=1)
 
     def test_compute_gal_us(self):
         status, body = self._get("/api/compute?fleet=Cessna%20172%20SP&nm=100&unit=gal_us")
         self.assertEqual(status, 200)
         res = json.loads(body)
-        self.assertAlmostEqual(res["total"], res["total_l"] / 3.785411784, places=1)
+        self.assertAlmostEqual(res["total"], res["total_kg"] / 0.72 / 3.785411784, places=1)
         self.assertEqual(res["unit_suffix"], "gal US")
 
-    def test_compute_kg_density(self):
-        status, body = self._get("/api/compute?fleet=Cessna%20172%20SP&nm=100&unit=kg&density=0.8")
+    def test_compute_density_param(self):
+        status, body = self._get("/api/compute?fleet=Cessna%20172%20SP&nm=100&unit=L&density=0,8")
         self.assertEqual(status, 200)
         res = json.loads(body)
-        self.assertAlmostEqual(res["total"], round(res["total_l"] * 0.8, 2), places=1)
+        self.assertEqual(res["density_kg_per_l"], 0.8)
+        self.assertAlmostEqual(res["total"], res["total_kg"] / 0.8, places=1)
+
+    def test_compute_bad_values_400(self):
+        for q in ("nm=inf", "nm=nan", "nm=100&reserve_min=-30", "nm=100&reserve_min=abc",
+                  "nm=100&unit=L&density=0", "nm=100&unit=L&density=abc"):
+            status, _ = self._get("/api/compute?fleet=Cessna%20172%20SP&" + q)
+            self.assertEqual(status, 400, q)
+
+    def test_page_has_no_innerhtml(self):
+        """F-04 : le résultat est construit avec textContent (libellés non interprétés)."""
+        _, body = self._get("/")
+        self.assertNotIn(b"innerHTML", body)
 
     def test_compute_comma_decimal(self):
         status, body = self._get("/api/compute?fleet=Cessna%20172%20SP&nm=100,5&unit=L")

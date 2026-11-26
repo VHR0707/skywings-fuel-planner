@@ -7,10 +7,10 @@ import json
 import sys
 from typing import Optional
 
-from .calc import fuel_needed
+from .calc import fuel_needed, select_conso
 from .sources import DEFAULT_BASE_URL, SourceError, make_source
-from .units import (DEFAULT_DENSITY_KG_PER_L, DEFAULT_UNIT, UNITS, convert_result,
-                    unit_suffix)
+from .units import (AVGAS_DENSITY_KG_PER_L, DEFAULT_UNIT, JETA1_DENSITY_KG_PER_L, UNITS,
+                    convert_result, estimated_cost, unit_suffix)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -23,7 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
     src.add_argument("--base-url", default=DEFAULT_BASE_URL,
                      help=f"URL du site SkyWings (défaut : {DEFAULT_BASE_URL})")
     src.add_argument("--csv", help="CSV brut de vols, mode hors-ligne (colonnes : "
-                                   "fleet_type_id,label,type,fuel_l,dist_nm,duree_s)")
+                                   "fleet_type_id,label,type,fuel_kg,dist_nm,duree_s)")
     src.add_argument("--demo", action="store_true",
                      help="Utilise l'échantillon embarqué data/sample_fuel_stats.json (test hors-ligne)")
     p.add_argument("--list", action="store_true",
@@ -33,9 +33,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reserve-min", type=float, default=30.0,
                    help="Réserve en minutes de vol (défaut : 30)")
     p.add_argument("--unit", default=DEFAULT_UNIT, choices=sorted(UNITS),
-                   help="Unité d'affichage du carburant (défaut : L)")
-    p.add_argument("--density", type=float, default=DEFAULT_DENSITY_KG_PER_L,
-                   help="Densité kg/L pour la conversion en kg (défaut : 0.72, Avgas 100LL)")
+                   help="Unité d'affichage du carburant (défaut : kg)")
+    p.add_argument("--density", type=float, default=None,
+                   help=f"Densité kg/L pour les litres et gallons (défaut selon la catégorie : "
+                        f"{JETA1_DENSITY_KG_PER_L} Jet A1 pour Liner/Jet/Helico, "
+                        f"{AVGAS_DENSITY_KG_PER_L} Avgas sinon)")
     p.add_argument("--json", action="store_true", help="Sortie JSON brute")
     return p
 
@@ -64,16 +66,16 @@ def main(argv=None) -> int:
         if args.json:
             print(json.dumps(stats, ensure_ascii=False, indent=2))
         else:
-            print(f"{'ID':>4}  {'Fleet type':<30} {'Catégorie':<12} {'Vols':>6}  {'L/NM':>8}  {'L/h':>8}")
+            print(f"{'ID':>4}  {'Fleet type':<30} {'Catégorie':<12} {'Vols':>6}  {'kg/NM':>8}  {'kg/h':>8}")
             for ft in stats["fleet_types"]:
-                cnm = f"{ft['conso_l_per_nm']:.4f}" if ft["conso_l_per_nm"] else "-"
-                ch = f"{ft['conso_l_per_h']:.2f}" if ft["conso_l_per_h"] else "-"
+                cnm = f"{ft['conso_kg_per_nm']:.4f}" if ft["conso_kg_per_nm"] else "-"
+                ch = f"{ft['conso_kg_per_h']:.2f}" if ft["conso_kg_per_h"] else "-"
                 print(f"{ft['id']:>4}  {ft['label']:<30.30} {ft['type']:<12.12} "
                       f"{ft['nb_vols']:>6}  {cnm:>8}  {ch:>8}")
             g = stats["global"]
-            if g.get("conso_l_per_nm"):
-                print(f"\nGlobal : {g['nb_vols']} vols, {g['conso_l_per_nm']:.4f} L/NM, "
-                      f"{g['conso_l_per_h']:.2f} L/h")
+            if g.get("conso_kg_per_nm"):
+                print(f"\nGlobal : {g['nb_vols']} vols, {g['conso_kg_per_nm']:.4f} kg/NM, "
+                      f"{g['conso_kg_per_h']:.2f} kg/h")
             else:
                 print("\nGlobal : pas de données de consommation.")
         return 0
@@ -87,53 +89,65 @@ def main(argv=None) -> int:
               file=sys.stderr)
         return 2
 
-    conso_nm, conso_h, used_global = ft["conso_l_per_nm"], ft["conso_l_per_h"], False
-    if conso_nm is None or conso_nm <= 0:
-        g = stats["global"]
-        if not g.get("conso_l_per_nm"):
-            print("ERREUR : aucune conso disponible (ni pour ce fleet_type, ni en global).",
-                  file=sys.stderr)
-            return 3
-        conso_nm, conso_h, used_global = g["conso_l_per_nm"], g["conso_l_per_h"], True
+    conso = select_conso(stats, ft)
+    if conso is None:
+        print("ERREUR : aucune conso disponible (ni pour ce fleet_type, ni en global).",
+              file=sys.stderr)
+        return 3
+    conso_nm, conso_h, used_global, nb_ref = conso
+    density = args.density if args.density is not None else ft["density_default"]
 
     try:
         res = fuel_needed(args.nm, conso_nm, conso_h, reserve_min=args.reserve_min)
-        res = convert_result(res, unit=args.unit, density=args.density)
+        res = convert_result(res, unit=args.unit, density=density)
     except ValueError as e:
         print(f"ERREUR : {e}", file=sys.stderr)
         return 2
 
     res["fleet_type"] = ft["label"]
-    res["nb_vols_reference"] = stats["global"]["nb_vols"] if used_global else ft["nb_vols"]
+    res["nb_vols_reference"] = nb_ref
     res["source_fallback_global"] = used_global
+    cout = estimated_cost(res, stats.get("prix_litre"))
+    if cout is not None:
+        res["prix_litre"] = stats["prix_litre"]
+        res["cout_estime"] = cout
 
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:
-        suf = unit_suffix(args.unit)
-        print(f"Fleet type         : {res['fleet_type']}"
-              f" ({res['nb_vols_reference']} vols de référence"
-              f"{' — repli sur la conso globale' if used_global else ''})")
-        print(f"Distance           : {res['distance_nm']:.1f} NM")
-        line = f"Conso de référence : {res['conso_l_per_nm']:.4f} L/NM"
-        if res.get("conso_per_nm") and args.unit != "L":
-            line += f"  ({res['conso_per_nm']:.4f} {suf}/NM)"
-        if res["conso_l_per_h"]:
-            line += f"  ({res['conso_l_per_h']:.2f} L/h"
-            if res.get("conso_per_h") and args.unit != "L":
-                line += f" — {res['conso_per_h']:.2f} {suf}/h"
-            line += ")"
-        print(line)
-        print(f"Carburant trajet   : {res['trip']:.2f} {suf}"
-              + (f"  ({res['trip_l']:.1f} L)" if args.unit != "L" else ""))
-        print(f"Réserve {res['reserve_min']:.0f} min    : {res['reserve']:.2f} {suf}"
-              + (f"  ({res['reserve_l']:.1f} L)" if args.unit != "L" else ""))
-        print(f"TOTAL À EMBARQUER  : {res['total']:.2f} {suf}  (arrondi haut : {res['total_ceil']} {suf})"
-              + (f"  = {res['total_l']:.1f} L" if args.unit != "L" else ""))
-        if stats.get("prix_litre"):
-            print(f"Coût estimé        : {res['total_l'] * stats['prix_litre']:.2f} € "
-                  f"({stats['prix_litre']} €/L)")
+        print("\n".join(format_result(res, args.unit)))
     return 0
+
+
+def format_result(res: dict, unit: str) -> list:
+    """Lignes du résultat (texte), communes à la CLI et à l'IHM."""
+    suf = unit_suffix(unit)
+    other = unit != "kg"
+    lines = [f"Fleet type         : {res['fleet_type']}"
+             f" ({res['nb_vols_reference']} vols de référence"
+             f"{' — repli sur la conso globale' if res['source_fallback_global'] else ''})",
+             f"Distance           : {res['distance_nm']:.1f} NM"]
+    line = f"Conso de référence : {res['conso_kg_per_nm']:.4f} kg/NM"
+    if res.get("conso_kg_per_h"):
+        line += f", {res['conso_kg_per_h']:.2f} kg/h"
+    if other and res.get("conso_per_nm"):
+        line += f"  ({res['conso_per_nm']:.4f} {suf}/NM"
+        if res.get("conso_per_h"):
+            line += f", {res['conso_per_h']:.2f} {suf}/h"
+        line += ")"
+    lines.append(line)
+    if other:
+        lines.append(f"Densité            : {res['density_kg_per_l']} kg/L")
+    lines.append(f"Carburant trajet   : {res['trip']:.2f} {suf}"
+                 + (f"  ({res['trip_kg']:.1f} kg)" if other else ""))
+    lines.append(f"Réserve {res['reserve_min']:.0f} min    : {res['reserve']:.2f} {suf}"
+                 + (f"  ({res['reserve_kg']:.1f} kg)" if other else ""))
+    lines.append(f"TOTAL À EMBARQUER  : {res['total']:.2f} {suf}  (arrondi haut : {res['total_ceil']} {suf})"
+                 + (f"  = {res['total_kg']:.1f} kg" if other else ""))
+    if res.get("cout_estime") is not None:
+        lines.append(f"Coût estimé        : {res['cout_estime']:.2f} € "
+                     f"({res['total_l']:.1f} L à {res['prix_litre']} €/L)")
+    return lines
 
 
 if __name__ == "__main__":

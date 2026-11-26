@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import Optional, Union
 
 from .calc import STATS_KEYS, aggregate_fuel_rows
+from .units import default_density
 
-DEFAULT_BASE_URL = "https://www.skywings.ovh"
+DEFAULT_BASE_URL = "https://skywings.ovh"  # même adresse que SimAddon
 API_PATH = "/api/api_fuel_stats.php"
 
 
@@ -26,6 +27,10 @@ def normalize_payload(payload: dict) -> dict:
     """Valide/normalise le JSON de l'API (ou d'un échantillon) vers le modèle interne."""
     if not isinstance(payload, dict) or "fleet_types" not in payload:
         raise SourceError("Payload invalide : clé 'fleet_types' manquante.")
+    fuel_unit = (payload.get("units") or {}).get("fuel")
+    if fuel_unit != "kg":
+        raise SourceError(f"Unité de carburant {fuel_unit!r} reçue, 'kg' attendu : "
+                          "le site n'a pas encore la dernière version de api_fuel_stats.php.")
     fleet_types = []
     for ft in payload["fleet_types"]:
         entry = {
@@ -35,6 +40,7 @@ def normalize_payload(payload: dict) -> dict:
             "nb_appareils": int(ft.get("nb_appareils") or 0),
         }
         entry.update({k: ft.get(k) for k in STATS_KEYS})
+        entry["density_default"] = default_density(entry["type"])
         fleet_types.append(entry)
     g = payload.get("global") or {}
     glob = {k: g.get(k) for k in STATS_KEYS}
@@ -42,7 +48,7 @@ def normalize_payload(payload: dict) -> dict:
         glob = _empty_stats()
     return {
         "prix_litre": payload.get("prix_litre"),
-        "units": payload.get("units") or {"fuel": "L", "distance": "NM"},
+        "units": payload.get("units"),
         "generated_at": payload.get("generated_at"),
         "fleet_types": fleet_types,
         "global": glob,
@@ -76,7 +82,7 @@ class HttpSource:
 class CsvSource:
     """Source hors-ligne : CSV brut de vols, agrégé localement (mêmes règles que l'API).
 
-    Colonnes attendues : fleet_type_id,label,type,fuel_l,dist_nm,duree_s
+    Colonnes attendues : fleet_type_id,label,type,fuel_kg,dist_nm,duree_s
     """
 
     def __init__(self, path: Union[str, Path]):
@@ -89,7 +95,7 @@ class CsvSource:
         fleet_meta: dict[int, dict] = {}
         with self.path.open(newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
-            required = {"fleet_type_id", "fuel_l", "dist_nm"}
+            required = {"fleet_type_id", "fuel_kg", "dist_nm"}
             if not required.issubset(set(reader.fieldnames or [])):
                 raise SourceError(
                     f"CSV invalide : colonnes requises {sorted(required)}, trouvées {reader.fieldnames}")
@@ -97,7 +103,7 @@ class CsvSource:
                 fid = int(r["fleet_type_id"])
                 rows.append({
                     "fleet_type_id": fid,
-                    "fuel_l": r["fuel_l"],
+                    "fuel_kg": r["fuel_kg"],
                     "dist_nm": r["dist_nm"],
                     "duree_s": r.get("duree_s") or 0,
                 })
@@ -110,21 +116,22 @@ class CsvSource:
         for fid in sorted(fleet_meta):
             entry = {"id": fid, "nb_appareils": 0, **fleet_meta[fid]}
             entry.update(stats.get(fid, _empty_stats()))
+            entry["density_default"] = default_density(entry["type"])
             fleet_types.append(entry)
-        tot_fuel = sum(f["total_fuel_l"] for f in fleet_types)
+        tot_fuel = sum(f["total_fuel_kg"] for f in fleet_types)
         tot_nm = sum(f["total_nm"] for f in fleet_types)
         tot_h = sum(f["total_hours"] for f in fleet_types)
         glob = {
             "nb_vols": sum(f["nb_vols"] for f in fleet_types),
-            "total_fuel_l": round(tot_fuel, 2),
+            "total_fuel_kg": round(tot_fuel, 2),
             "total_nm": round(tot_nm, 1),
             "total_hours": round(tot_h, 2),
-            "conso_l_per_nm": round(tot_fuel / tot_nm, 4) if tot_nm > 0 else None,
-            "conso_l_per_h": round(tot_fuel / tot_h, 2) if tot_h > 0 else None,
+            "conso_kg_per_nm": round(tot_fuel / tot_nm, 4) if tot_nm > 0 else None,
+            "conso_kg_per_h": round(tot_fuel / tot_h, 2) if tot_h > 0 else None,
         }
         return {
             "prix_litre": None,
-            "units": {"fuel": "L", "distance": "NM"},
+            "units": {"fuel": "kg", "distance": "NM"},
             "generated_at": None,
             "fleet_types": fleet_types,
             "global": glob,
