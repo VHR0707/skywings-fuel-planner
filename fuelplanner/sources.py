@@ -47,7 +47,8 @@ def normalize_payload(payload: dict) -> dict:
     if not glob.get("nb_vols"):
         glob = _empty_stats()
     return {
-        "prix_litre": payload.get("prix_litre"),
+        # prix au kg ; "prix_litre" est l'ancien nom du même champ (site d'avant le 28/11/2026)
+        "prix_kg": payload.get("prix_kg", payload.get("prix_litre")),
         "units": payload.get("units"),
         "generated_at": payload.get("generated_at"),
         "fleet_types": fleet_types,
@@ -130,7 +131,7 @@ class CsvSource:
             "conso_kg_per_h": round(tot_fuel / tot_h, 2) if tot_h > 0 else None,
         }
         return {
-            "prix_litre": None,
+            "prix_kg": None,
             "units": {"fuel": "kg", "distance": "NM"},
             "generated_at": None,
             "fleet_types": fleet_types,

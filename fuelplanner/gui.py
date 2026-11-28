@@ -266,9 +266,9 @@ class FuelPlannerApp:
         res["fleet_type"] = ft["label"]
         res["nb_vols_reference"] = nb_ref
         res["source_fallback_global"] = used_global
-        cout = estimated_cost(res, self.stats.get("prix_litre"))
+        cout = estimated_cost(res, self.stats.get("prix_kg"))
         if cout is not None:
-            res["prix_litre"] = self.stats["prix_litre"]
+            res["prix_kg"] = self.stats["prix_kg"]
             res["cout_estime"] = cout
 
         lines = []

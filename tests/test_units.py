@@ -85,9 +85,9 @@ class TestConvertResult(unittest.TestCase):
         self.assertEqual(out["total_ceil"], math.ceil(litres / LITERS_PER_GAL_US))
         self.assertAlmostEqual(out["conso_per_h"], 30.0 / 0.72 / LITERS_PER_GAL_US, places=2)
 
-    def test_estimated_cost_uses_liters(self):
+    def test_estimated_cost_uses_kg(self):
         out = convert_result(self.res, unit="kg", density=0.8)
-        self.assertEqual(estimated_cost(out, 2.0), round(out["total_l"] * 2.0, 2))
+        self.assertEqual(estimated_cost(out, 2.0), round(out["total_kg"] * 2.0, 2))
         self.assertIsNone(estimated_cost(out, None))
 
 

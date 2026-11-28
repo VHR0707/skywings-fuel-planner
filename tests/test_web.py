@@ -67,7 +67,7 @@ class TestWebServer(unittest.TestCase):
         self.assertAlmostEqual(res["total_kg"], 34.0, places=1)
         self.assertEqual(res["total_ceil"], 34)
         self.assertFalse(res["source_fallback_global"])
-        self.assertAlmostEqual(res["cout_estime"], round(res["total_l"] * 0.88, 2))
+        self.assertAlmostEqual(res["cout_estime"], round(res["total_kg"] * 0.88, 2))
 
     def test_compute_liters_category_density(self):
         status, body = self._get("/api/compute?fleet=Cessna%20172%20SP&nm=100&unit=L")

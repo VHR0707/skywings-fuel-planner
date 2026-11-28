@@ -105,7 +105,16 @@ class TestHttpSource(unittest.TestCase):
         url = m.call_args[0][0].full_url
         self.assertEqual(url, "https://skywings.ovh/api/api_fuel_stats.php")  # comme SimAddon
         self.assertEqual(len(stats["fleet_types"]), 5)
-        self.assertEqual(stats["prix_litre"], 0.88)
+        self.assertEqual(stats["prix_kg"], 0.88)
+
+    def test_prix_kg_prefere_a_l_ancien_nom(self):
+        data = json.loads(SAMPLE_JSON.read_bytes())
+        data["prix_kg"] = 1.25
+        data["prix_litre"] = 0.88
+        with mock.patch.object(urllib.request, "urlopen",
+                               return_value=_FakeResponse(json.dumps(data).encode())):
+            stats = HttpSource().fetch()
+        self.assertEqual(stats["prix_kg"], 1.25)
 
     def test_api_error_payload_raises(self):
         with mock.patch.object(urllib.request, "urlopen",

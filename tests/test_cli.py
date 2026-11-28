@@ -60,7 +60,7 @@ class TestCliDemo(unittest.TestCase):
     def test_cost_from_liters(self):
         code, out, _ = self._run(["--demo", "--fleet", "Cessna 172 SP", "--nm", "100", "--json"])
         res = json.loads(out)
-        self.assertAlmostEqual(res["cout_estime"], round(res["total_l"] * 0.88, 2))
+        self.assertAlmostEqual(res["cout_estime"], round(res["total_kg"] * 0.88, 2))
         self.assertAlmostEqual(res["total_l"], round(res["total_kg"] / 0.72, 1), places=1)
 
     def test_negative_reserve_and_inf_rejected(self):

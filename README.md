@@ -70,7 +70,7 @@ serveur web local** (serveur réel sur port éphémère, source démo). Aucun ac
 
 ```json
 {
-  "generated_at": "...", "units": {"fuel": "kg", "distance": "NM"}, "prix_litre": 0.88,
+  "generated_at": "...", "units": {"fuel": "kg", "distance": "NM"}, "prix_kg": 0.88,
   "fleet_types": [{"id": 1, "label": "Cessna 172 SP", "type": "Monomoteur", "nb_appareils": 4,
                    "nb_vols": 812, "total_nm": 96540.2, "total_fuel_kg": 18450.8, "total_hours": 620.5,
                    "conso_kg_per_nm": 0.1911, "conso_kg_per_h": 29.75}],

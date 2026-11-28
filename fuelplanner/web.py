@@ -185,9 +185,9 @@ def make_handler(state: _State):
             res["nb_vols_reference"] = nb_ref
             res["source_fallback_global"] = used_global
             res["unit_suffix"] = unit_suffix(unit)
-            cout = estimated_cost(res, stats.get("prix_litre"))
+            cout = estimated_cost(res, stats.get("prix_kg"))
             if cout is not None:
-                res["prix_litre"] = stats["prix_litre"]
+                res["prix_kg"] = stats["prix_kg"]
                 res["cout_estime"] = cout
             self._send_json(res)
 

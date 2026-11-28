@@ -107,9 +107,9 @@ def main(argv=None) -> int:
     res["fleet_type"] = ft["label"]
     res["nb_vols_reference"] = nb_ref
     res["source_fallback_global"] = used_global
-    cout = estimated_cost(res, stats.get("prix_litre"))
+    cout = estimated_cost(res, stats.get("prix_kg"))
     if cout is not None:
-        res["prix_litre"] = stats["prix_litre"]
+        res["prix_kg"] = stats["prix_kg"]
         res["cout_estime"] = cout
 
     if args.json:
@@ -146,7 +146,7 @@ def format_result(res: dict, unit: str) -> list:
                  + (f"  = {res['total_kg']:.1f} kg" if other else ""))
     if res.get("cout_estime") is not None:
         lines.append(f"Coût estimé        : {res['cout_estime']:.2f} € "
-                     f"({res['total_l']:.1f} L à {res['prix_litre']} €/L)")
+                     f"({res['total_kg']:.1f} kg à {res['prix_kg']} €/kg)")
     return lines
 
 

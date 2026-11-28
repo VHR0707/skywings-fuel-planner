@@ -194,7 +194,7 @@ async function compute() {
   addLine(box, `TOTAL À EMBARQUER  : ${res.total.toFixed(2)} ${suf}  (arrondi haut : ${res.total_ceil} ${suf})` +
                (other ? `  = ${res.total_kg.toFixed(1)} kg` : ""), "total");
   if (res.cout_estime !== undefined)
-    addLine(box, `Coût estimé        : ${res.cout_estime.toFixed(2)} € (${res.total_l.toFixed(1)} L à ${res.prix_litre} €/L)`, "ok");
+    addLine(box, `Coût estimé        : ${res.cout_estime.toFixed(2)} € (${res.total_kg.toFixed(1)} kg à ${res.prix_kg} €/kg)`, "ok");
   status("Calcul effectué.");
 }
 

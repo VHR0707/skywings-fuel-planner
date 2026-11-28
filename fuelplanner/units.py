@@ -71,7 +71,7 @@ def convert_result(res: dict, unit: str = DEFAULT_UNIT,
     """Enrichit un résultat fuel_needed() avec les valeurs dans l'unité choisie.
 
     Ajoute : unit, density_kg_per_l, trip, reserve, total, total_ceil, conso_per_nm,
-    conso_per_h, et total_l (litres, pour le coût au litre). Les champs *_kg restent.
+    conso_per_h, et total_l (litres, pour information). Les champs *_kg restent.
     """
     _check_density(density)
     out = dict(res)
@@ -88,8 +88,11 @@ def convert_result(res: dict, unit: str = DEFAULT_UNIT,
     return out
 
 
-def estimated_cost(res: dict, prix_litre: Optional[float]) -> Optional[float]:
-    """Coût estimé : litres embarqués x prix du litre du site (None si pas de prix)."""
-    if not prix_litre:
+def estimated_cost(res: dict, prix_kg: Optional[float]) -> Optional[float]:
+    """Coût estimé : kg embarqués x prix du kg du site (None si pas de prix).
+
+    Le site calcule le coût carburant en kg x prix (M-12) : même formule ici.
+    """
+    if not prix_kg:
         return None
-    return round(res["total_l"] * prix_litre, 2)
+    return round(res["total_kg"] * prix_kg, 2)
